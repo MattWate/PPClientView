@@ -41,8 +41,7 @@ const TaskCompletionModal = ({ task, isOpen, onClose, onComplete, profile }) => 
           .upload(filePath, photo);
 
         if (uploadError) {
-          console.error('Photo upload error:', uploadError);
-          // Continue without photo if upload fails
+          throw new Error('Photo upload failed. Please retry before completing the task.');
         } else {
           const { data: { publicUrl } } = supabase.storage
             .from('task-photos')
@@ -52,7 +51,7 @@ const TaskCompletionModal = ({ task, isOpen, onClose, onComplete, profile }) => 
       }
 
       // Update task
-      const { error: updateError } = await supabase
+      const { data: updated, error: updateError } = await supabase
         .from('tasks')
         .update({
           status: 'completed',
@@ -60,9 +59,13 @@ const TaskCompletionModal = ({ task, isOpen, onClose, onComplete, profile }) => 
           completed_at: new Date().toISOString(),
           photo_url: photoUrl,
         })
-        .eq('id', task.id);
+        .eq('id', task.id)
+        .eq('assigned_to', profile.id)
+        .in('status', ['assigned', 'pending'])
+        .select('id').maybeSingle();
 
       if (updateError) throw updateError;
+      if (!updated) throw new Error('This task changed or is no longer assigned to you. Refresh and try again.');
 
       onComplete(task.id);
       onClose();

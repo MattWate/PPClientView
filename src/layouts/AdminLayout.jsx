@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { ADMIN_PAGES, adminPage } from '../utils/access.js';
 import Sidebar from '../components/common/Sidebar.jsx';
 import Header from '../components/common/Header.jsx';
 import DashboardPage from '../pages/Dashboard.jsx';
@@ -7,7 +9,7 @@ import StaffPage from '../pages/Staff.jsx';
 import TasksPage from '../pages/Tasks.jsx';
 import AssignmentsPage from '../pages/Assignments.jsx';
 
-const validPages = ['dashboard', 'sites', 'staff', 'tasks', 'assignments'];
+
 
 // Inline error boundary so a child crash doesn't kick you back to landing
 class LocalErrorBoundary extends React.Component {
@@ -34,15 +36,7 @@ class LocalErrorBoundary extends React.Component {
   }
 }
 
-function getPageFromHash() {
-  const raw = (typeof window !== 'undefined' ? window.location.hash : '') || '';
-  const page = raw.replace('#/', '').trim();
-  return validPages.includes(page) ? page : 'dashboard';
-}
-
 export default function AdminLayout({ session, profile }) {
-  if (!session?.user) return null;
-
   const safeProfile = useMemo(() => {
     const fallbackEmail = session?.user?.email ?? 'user@example.com';
     return {
@@ -54,45 +48,10 @@ export default function AdminLayout({ session, profile }) {
     };
   }, [profile, session]);
 
-  const [currentPage, setCurrentPage] = useState(() => getPageFromHash());
-
-  // Keep state in sync with URL hash (browser nav/back/forward)
-  useEffect(() => {
-    const onHashChange = () => {
-      const next = getPageFromHash();
-      setCurrentPage(prev => {
-        // Only update if actually different
-        if (prev !== next) {
-          console.log('Hash changed from', prev, 'to', next);
-          return next;
-        }
-        return prev;
-      });
-    };
-    
-    window.addEventListener('hashchange', onHashChange);
-    return () => window.removeEventListener('hashchange', onHashChange);
-  }, []);
-
-  // When currentPage changes via sidebar clicks, reflect it in the hash
-  // But DON'T do this if the hash already matches (to avoid loops)
-  useEffect(() => {
-    const expected = `#/${currentPage}`;
-    const current = window.location.hash;
-    
-    if (current !== expected) {
-      console.log('Setting hash to', expected);
-      window.history.replaceState(null, '', expected);
-    }
-  }, [currentPage]);
-
-  const navigate = (page) => {
-    if (!validPages.includes(page)) {
-      setCurrentPage('dashboard');
-      return;
-    }
-    setCurrentPage(page);
-  };
+  const { pathname } = useLocation();
+  const routerNavigate = useNavigate();
+  const currentPage = adminPage(pathname);
+  const navigate = page => routerNavigate('/app/' + (ADMIN_PAGES.includes(page) ? page : 'dashboard'));
 
   const renderPage = () => {
     switch (currentPage) {
@@ -121,7 +80,7 @@ export default function AdminLayout({ session, profile }) {
       <div className="flex-1 flex flex-col overflow-hidden">
         <Header title={currentPage} />
         <main className="flex-1 overflow-x-hidden overflow-y-auto p-6">
-          <LocalErrorBoundary>
+          <LocalErrorBoundary key={currentPage}>
             {renderPage()}
           </LocalErrorBoundary>
         </main>

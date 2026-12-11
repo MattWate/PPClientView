@@ -22,6 +22,7 @@ export default function StaffPage({ profile }) {
     if (!profile?.company_id) return;
     try {
       setLoading(true);
+      setError(null);
       const { data, error } = await supabase
         .from('profiles')
         .select('*')
@@ -63,7 +64,7 @@ export default function StaffPage({ profile }) {
 
     try {
       const { data, error } = await supabase.functions.invoke('invite-staff', {
-        body: { email, fullName, role }, // companyId handled server-side
+        body: { email: email.trim(), fullName: fullName.trim(), role }, // companyId handled server-side
       });
 
       if (error) throw new Error(extractFnError(error));
@@ -94,7 +95,8 @@ export default function StaffPage({ profile }) {
       const { error } = await supabase
         .from('profiles')
         .update({ full_name: editingUser.full_name, role: editingUser.role })
-        .eq('id', editingUser.id);
+        .eq('id', editingUser.id)
+        .eq('company_id', profile.company_id);
 
       if (error) throw error;
       await fetchStaff();
@@ -109,7 +111,8 @@ export default function StaffPage({ profile }) {
       const { error } = await supabase
         .from('profiles')
         .update({ is_active: !user.is_active })
-        .eq('id', user.id);
+        .eq('id', user.id)
+        .eq('company_id', profile.company_id);
 
       if (error) throw error;
       await fetchStaff();

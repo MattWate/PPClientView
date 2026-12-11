@@ -56,12 +56,15 @@ const TaskManagementModal = ({
       setScheduledJobs(data || []);
     } catch (err) {
       console.error('Error fetching scheduled jobs:', err);
+      setError('Could not load scheduled jobs.');
+    } finally {
+      setLoadingJobs(false);
     }
   };
 
   if (!isOpen || !area) return null;
 
-  const siteId = area?.zones?.sites?.id ?? null;
+  const siteId = area.site_id ?? area?.zones?.sites?.id ?? null;
   const requiredTasks = Number(area.required) || 0;
   const generatedToday = Number(area.scheduledTodayCount) || 0;
   const tasksToGenerateCount = Math.max(0, requiredTasks - generatedToday);
@@ -146,7 +149,8 @@ const TaskManagementModal = ({
           status: 'assigned', 
           assigned_at: new Date().toISOString() 
         })
-        .in('id', ids);
+        .in('id', ids)
+        .eq('status', 'pending');
         
       if (updateError) throw updateError;
       onUpdate(); 
@@ -420,7 +424,7 @@ export default function SupervisorDashboard({ profile }) {
         const scheduledTodayCount = tasks.filter(t => t.task_type === 'scheduled').length;
         const required = Number(area.daily_cleaning_frequency) || 0;
         const remaining = Math.max(required - scheduledTodayCount, 0);
-        return { ...area, tasks, scheduledTodayCount, required, remaining };
+        return { ...area, site_id: supervisorZones.find(z => z.id === area.zone_id)?.site_id ?? null, tasks, scheduledTodayCount, required, remaining };
       });
 
       // 5. Group Areas by Zone
@@ -469,7 +473,8 @@ export default function SupervisorDashboard({ profile }) {
           .select('id, full_name, role, company_id')
           .in('id', cleanerIds)
           .eq('role', 'cleaner')
-          .eq('company_id', profile.company_id);
+          .eq('company_id', profile.company_id)
+          .eq('is_active', true);
         
         if (cleanersErr) throw cleanersErr;
         cleanersById = (cleaners || []).reduce((acc, c) => { 

@@ -8,6 +8,8 @@ export default function AssignmentsPage({ profile }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState('');
   const [selectedZone, setSelectedZone] = useState(null);
   const [zoneAssignments, setZoneAssignments] = useState([]);
 
@@ -42,40 +44,50 @@ export default function AssignmentsPage({ profile }) {
   }, [profile]);
 
   const handleZoneSelect = (zone) => {
+    if (saving) return;
+    setSaveMessage('');
     setSelectedZone(zone);
     setZoneAssignments(zone.zone_assignments.map(za => za.user_id));
   };
 
   const handleAssignmentChange = (userId) => {
+    if (saving) return;
     setZoneAssignments(prev => 
       prev.includes(userId) ? prev.filter(id => id !== userId) : [...prev, userId]
     );
   };
 
   const handleSaveChanges = async () => {
+    if (!selectedZone || saving) return;
+    setSaving(true);
+    setSaveMessage('');
     try {
-      // Delete all existing assignments for the selected zone
-      const { error: deleteError } = await supabase
-        .from('zone_assignments')
-        .delete()
-        .eq('zone_id', selectedZone.id);
-      if (deleteError) throw deleteError;
-
-      // Insert the new assignments
-      if (zoneAssignments.length > 0) {
-        const newAssignments = zoneAssignments.map(userId => ({
-          zone_id: selectedZone.id,
-          user_id: userId
-        }));
-        const { error: insertError } = await supabase
-          .from('zone_assignments')
-          .insert(newAssignments);
-        if (insertError) throw insertError;
+      const zoneId = selectedZone.id;
+      const { data: existing, error: readError } = await supabase
+        .from('zone_assignments').select('user_id').eq('zone_id', zoneId);
+      if (readError) throw readError;
+      const current = new Set((existing || []).map(row => row.user_id));
+      const desired = new Set(zoneAssignments);
+      const additions = [...desired].filter(id => !current.has(id));
+      const removals = [...current].filter(id => !desired.has(id));
+      // Add before removing, so a failed insert never wipes existing staff.
+      if (additions.length) {
+        const { error } = await supabase.from('zone_assignments')
+          .insert(additions.map(user_id => ({ zone_id: zoneId, user_id })));
+        if (error) throw error;
       }
-      
-      fetchData(); // Refresh all data
+      if (removals.length) {
+        const { error } = await supabase.from('zone_assignments')
+          .delete().eq('zone_id', zoneId).in('user_id', removals);
+        if (error) throw error;
+      }
+      setSaveMessage('Assignments saved.');
+      await fetchData();
     } catch (error) {
-      setError(error.message);
+      setSaveMessage('Could not finish saving. Reopen the zone to check current assignments and retry. ' + error.message);
+      await fetchData();
+    } finally {
+      setSaving(false);
     }
   };
 
@@ -116,7 +128,7 @@ export default function AssignmentsPage({ profile }) {
                 <div className="space-y-2">
                   {staff.filter(s => s.role === 'supervisor').map(user => (
                     <label key={user.id} className="flex items-center space-x-3">
-                      <input type="checkbox" checked={zoneAssignments.includes(user.id)} onChange={() => handleAssignmentChange(user.id)} className="h-4 w-4 text-blue-600 border-gray-300 rounded" />
+                      <input type="checkbox" checked={zoneAssignments.includes(user.id)} disabled={saving} onChange={() => handleAssignmentChange(user.id)} className="h-4 w-4 text-blue-600 border-gray-300 rounded" />
                       <span>{user.full_name}</span>
                     </label>
                   ))}
@@ -127,7 +139,7 @@ export default function AssignmentsPage({ profile }) {
                 <div className="space-y-2">
                   {staff.filter(s => s.role === 'cleaner').map(user => (
                     <label key={user.id} className="flex items-center space-x-3">
-                      <input type="checkbox" checked={zoneAssignments.includes(user.id)} onChange={() => handleAssignmentChange(user.id)} className="h-4 w-4 text-blue-600 border-gray-300 rounded" />
+                      <input type="checkbox" checked={zoneAssignments.includes(user.id)} disabled={saving} onChange={() => handleAssignmentChange(user.id)} className="h-4 w-4 text-blue-600 border-gray-300 rounded" />
                       <span>{user.full_name}</span>
                     </label>
                   ))}
@@ -135,7 +147,8 @@ export default function AssignmentsPage({ profile }) {
               </div>
             </div>
             <div className="mt-6">
-              <button onClick={handleSaveChanges} className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700">Save Changes</button>
+              <p role="status" className="text-sm mb-2">{saveMessage}</p>
+              <button disabled={saving} onClick={handleSaveChanges} className="w-full py-2 px-4 text-sm font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700">Save Changes</button>
             </div>
           </div>
         ) : (

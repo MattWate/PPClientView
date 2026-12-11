@@ -1,135 +1,76 @@
-// src/contexts/AuthContext.jsx
 import React, { createContext, useState, useEffect, useContext, useMemo } from 'react';
 import { supabase } from '../services/supabaseClient.js';
 
 const AuthContext = createContext();
+const initial = { session: null, profile: null, loading: true };
 
 export function AuthProvider({ children }) {
-  const [session, setSession] = useState(null);
-  const [profile, setProfile] = useState(null);
-  const [loading, setLoading] = useState(true);
-
+  const [state, setState] = useState(initial);
   useEffect(() => {
     let mounted = true;
-    let initialLoadComplete = false;
-
-    const fetchProfile = async (userId) => {
-      try {
-        const { data: userProfile, error } = await supabase
-          .from('profiles')
-          .select('*')
-          .eq('id', userId)
-          .single();
-
-        if (error) {
-          console.error('❌ Profile error:', error);
-          return null;
-        }
-        
-        console.log('✅ Profile loaded');
-        return userProfile;
-      } catch (e) {
-        console.error('💥 Profile fetch error:', e);
-        return null;
+    let revision = 0;
+    let currentUser;
+    let timer;
+    let startupTimer;
+    let loadedProfile = null;
+    const apply = (session) => {
+      if (!mounted) return;
+      clearTimeout(startupTimer);
+      const userId = session?.user?.id;
+      // Token refreshes and repeated SIGNED_IN events must not reset the UI.
+      if (userId && userId === currentUser && loadedProfile) {
+        setState({ session, profile: loadedProfile, loading: false });
+        return;
       }
-    };
-
-    const initAuth = async () => {
-      try {
-        console.log('🔐 AuthContext: Initializing...');
-        
-        // Get the initial session
-        const { data: { session }, error: sessionError } = await supabase.auth.getSession();
-        
-        if (sessionError) {
-          console.error('❌ Session error:', sessionError);
-          throw sessionError;
-        }
-        
-        if (!mounted) return;
-        
-        console.log('Session:', session ? 'Found' : 'None');
-        setSession(session);
-
-        // If there's a session, fetch the profile
-        if (session?.user?.id) {
-          console.log('📡 Fetching profile...');
-          const userProfile = await fetchProfile(session.user.id);
-          if (mounted) setProfile(userProfile);
-        } else {
-          console.log('No session, skipping profile fetch');
-          if (mounted) setProfile(null);
-        }
-      } catch (e) {
-        console.error('💥 Auth initialization error:', e);
-        if (mounted) {
-          setSession(null);
-          setProfile(null);
-        }
-      } finally {
-        if (mounted) {
-          console.log('🏁 Auth initialization complete');
-          initialLoadComplete = true;
-          setLoading(false);
-        }
+      const run = ++revision;
+      clearTimeout(timer);
+      currentUser = userId;
+      loadedProfile = null;
+      if (!userId) {
+        setState({ session: null, profile: null, loading: false });
+        return;
       }
-    };
-
-    initAuth();
-
-    // Listen for auth changes
-    console.log('👂 Setting up auth listener...');
-    const { data: { subscription } } = supabase.auth.onAuthStateChange(
-      async (event, newSession) => {
-        console.log('🔔 Auth state changed:', event);
-        
-        if (!mounted) return;
-        
-        // Only process changes after initial load is complete
-        if (!initialLoadComplete) {
-          console.log('⏭️ Initial load not complete, skipping event');
-          return;
-        }
-        
-        setSession(newSession);
-
-        if (newSession?.user?.id) {
-          const userProfile = await fetchProfile(newSession.user.id);
-          if (mounted) {
-            setProfile(userProfile);
-            setLoading(false);
+      setState({ session, profile: null, loading: true });
+      // Run database calls outside the auth callback to avoid auth-lock deadlocks.
+      timer = setTimeout(async () => {
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 15000);
+        try {
+          const { data, error } = await supabase.from('profiles').select('*')
+            .eq('id', userId).abortSignal(controller.signal).single();
+          if (error) throw error;
+          if (mounted && run === revision) {
+            loadedProfile = data;
+            setState({ session, profile: data, loading: false });
           }
-        } else {
-          if (mounted) {
-            setProfile(null);
-            setLoading(false);
-          }
+        } catch (error) {
+          console.error('Unable to load profile:', error);
+          if (mounted && run === revision) setState({ session, profile: null, loading: false });
+        } finally {
+          clearTimeout(timeout);
         }
-      }
-    );
-
+      }, 0);
+    };
+    // Supabase emits INITIAL_SESSION when its stored session is ready.
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((_event, session) => {
+      apply(session);
+    });
+    startupTimer = setTimeout(() => {
+      if (mounted && revision === 0) setState({ session: null, profile: null, loading: false });
+    }, 15000);
     return () => {
-      console.log('🧹 Cleaning up auth listener');
       mounted = false;
-      subscription?.unsubscribe();
+      ++revision;
+      clearTimeout(timer);
+      clearTimeout(startupTimer);
+      subscription.unsubscribe();
     };
   }, []);
-
-  const value = useMemo(() => ({
-    session,
-    profile,
-    loading,
-  }), [session, profile, loading]);
-
-  console.log('🔄 AuthContext render - loading:', loading, 'session:', !!session, 'profile:', !!profile);
-
+  const value = useMemo(() => state, [state]);
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;
 }
-
 export function useAuth() {
   const context = useContext(AuthContext);
-  if (context === undefined) {
-    throw new Error('useAuth must be used within an AuthProvider');
-  }
+  if (context === undefined) throw new Error('useAuth must be used within an AuthProvider');
   return context;
 }

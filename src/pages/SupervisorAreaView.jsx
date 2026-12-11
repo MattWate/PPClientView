@@ -68,8 +68,7 @@ const TaskActionModal = ({ task, isOpen, onClose, onUpdate, profile, cleaners })
       .upload(filePath, photo);
 
     if (uploadError) {
-      console.error('Photo upload error:', uploadError);
-      return null;
+      throw new Error('Photo upload failed. Please retry before completing the task.');
     }
 
     const { data: { publicUrl } } = supabase.storage
@@ -137,12 +136,15 @@ const TaskActionModal = ({ task, isOpen, onClose, onUpdate, profile, cleaners })
           return;
       }
 
-      const { error: updateError } = await supabase
+      const { data: updated, error: updateError } = await supabase
         .from('tasks')
         .update(updateData)
-        .eq('id', task.id);
+        .eq('id', task.id)
+        .eq('status', task.status)
+        .select('id').maybeSingle();
 
       if (updateError) throw updateError;
+      if (!updated) throw new Error('This task has changed. Refresh and try again.');
 
       onUpdate();
       onClose();

@@ -2,10 +2,12 @@
 import React, { useState, useEffect } from 'react';
 import { useParams, useNavigate } from 'react-router-dom';
 import { supabase } from '../services/supabaseClient';
+import { useAuth } from '../contexts/AuthContext';
 
 export default function PublicScanPage() {
   const { areaId } = useParams();
   const navigate = useNavigate();
+  const { session } = useAuth();
   
   const [areaName, setAreaName] = useState('');
   const [view, setView] = useState('options'); // 'options', 'login', or 'report'
@@ -46,10 +48,11 @@ export default function PublicScanPage() {
 
   const handleLogin = async (e) => {
     e.preventDefault();
+    if (loading) return;
     setLoginError('');
     setLoading(true);
     try {
-      const { error } = await supabase.auth.signInWithPassword({ email, password });
+      const { error } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
       if (error) throw error;
       
       // Redirect to the role-based router
@@ -64,6 +67,11 @@ export default function PublicScanPage() {
 
   const handleReportSubmit = async (e) => {
     e.preventDefault();
+    if (loading) return;
+    if (!reportDescription.trim() || reportDescription.trim().length > 2000) {
+      alert('Please enter an issue description of up to 2,000 characters.');
+      return;
+    }
     setLoading(true);
     try {
       // 1. Fetch the area details to get the company_id, zone_id, and site_id
@@ -81,7 +89,7 @@ export default function PublicScanPage() {
         .from('tasks')
         .insert({
           title: '🚨 CLIENT ISSUE REPORT',
-          description: `${reportDescription} \n\nReported by: ${reporterEmail || 'Anonymous'}`,
+          description: `${reportDescription.trim()} \n\nReported by: ${reporterEmail || 'Anonymous'}`,
           status: 'pending',
           task_type: 'ad_hoc',
           area_id: areaId,
@@ -93,7 +101,7 @@ export default function PublicScanPage() {
 
       if (taskErr) throw taskErr;
 
-      alert('Report submitted successfully! A supervisor has been notified.');
+      alert('Report submitted successfully! Your issue has been added to the cleaning task list.');
       setView('options');
       setReportDescription('');
       setReporterEmail('');
@@ -118,7 +126,7 @@ export default function PublicScanPage() {
         <div>
             <label className="text-sm font-medium text-gray-700">What is the issue?</label>
             <textarea
-                required
+                required maxLength={2000}
                 value={reportDescription}
                 onChange={(e) => setReportDescription(e.target.value)}
                 className="w-full px-3 py-2 mt-1 border border-gray-300 rounded-md shadow-sm h-32 focus:ring-red-500 focus:border-red-500"
@@ -133,7 +141,7 @@ export default function PublicScanPage() {
                 value={reporterEmail}
                 onChange={(e) => setReporterEmail(e.target.value)}
                 className="w-full px-3 py-2 mt-1 border border-gray-300 rounded-md shadow-sm focus:ring-red-500 focus:border-red-500"
-                placeholder="To receive updates"
+                placeholder="Optional contact email" maxLength={254}
             />
         </div>
 
@@ -241,14 +249,14 @@ export default function PublicScanPage() {
 
         <div className="space-y-4">
             <button 
-                onClick={() => setView('login')} 
+                disabled={loading} onClick={() => session ? navigate('/scan/' + areaId) : setView('login')} 
                 className="w-full py-4 px-4 flex items-center justify-center gap-3 font-semibold text-white bg-blue-600 rounded-lg shadow-md hover:bg-blue-700 transition-transform transform hover:-translate-y-0.5"
             >
                 <i className="fas fa-user-shield text-xl"></i>
                 <span>Staff Login</span>
             </button>
             <button 
-                onClick={() => setView('report')} 
+                disabled={loading || areaName === 'Unknown Area'} onClick={() => setView('report')} 
                 className="w-full py-4 px-4 flex items-center justify-center gap-3 font-semibold text-white bg-red-500 rounded-lg shadow-md hover:bg-red-600 transition-transform transform hover:-translate-y-0.5"
             >
                 <i className="fas fa-bullhorn text-xl"></i>

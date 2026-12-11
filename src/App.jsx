@@ -5,6 +5,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 // Auth & client
 import { useAuth } from './contexts/AuthContext.jsx';
 import { supabase } from './services/supabaseClient.js';
+import { ADMIN_ROLES, canAccess, roleOf } from './utils/access.js';
 
 // --- IMPORT THE LAYOUTS ---
 import AdminLayout from './layouts/AdminLayout.jsx';
@@ -42,7 +43,7 @@ const ProfileNotFound = ({ onSignOut }) => (
       </div>
       <h2 className="text-2xl font-bold text-red-600 mb-2">Profile Not Found</h2>
       <p className="text-gray-700 mb-6">
-        Your user profile could not be loaded. This may happen if your account setup is incomplete.
+        Your profile could not be loaded, is inactive, or is not fully configured. Please contact your administrator if this continues.
       </p>
       <button
         onClick={onSignOut}
@@ -55,11 +56,13 @@ const ProfileNotFound = ({ onSignOut }) => (
 );
 
 // Protect routes: if not authenticated, go to /login
-function RequireAuth({ children }) {
-  const { session, loading } = useAuth();
+function RequireAuth({ children, roles }) {
+  const { session, profile, loading } = useAuth();
 
   if (loading) return <LoadingScreen />;
   if (!session) return <Navigate to="/login" replace />;
+  if (!canAccess(profile)) return <ProfileNotFound onSignOut={() => supabase.auth.signOut()} />;
+  if (roles && !canAccess(profile, roles)) return <Navigate to="/app" replace />;
   return children;
 }
 
@@ -73,7 +76,7 @@ function AppLayout() {
   }
 
   // Route based on role
-  const roleKey = String(profile.role || '').toLowerCase();
+  const roleKey = roleOf(profile);
   
   switch (roleKey) {
     case 'admin':
@@ -118,23 +121,27 @@ export default function App() {
       />
       <Route 
         path="/cleaner-view/:areaId" 
-        element={<RequireAuth><CleanerAreaView /></RequireAuth>} 
+        element={<RequireAuth roles={['cleaner']}><CleanerAreaView /></RequireAuth>} 
       />
       <Route 
         path="/supervisor-view/:areaId" 
-        element={<RequireAuth><SupervisorAreaView /></RequireAuth>} 
+        element={<RequireAuth roles={[...ADMIN_ROLES, 'supervisor']}><SupervisorAreaView /></RequireAuth>} 
       />
       
       {/* Report Routes - Protected */}
       <Route 
         path="/report/site" 
-        element={<RequireAuth><SiteReportPage /></RequireAuth>} 
+        element={<RequireAuth roles={ADMIN_ROLES}><SiteReportPage /></RequireAuth>} 
       />
       <Route 
         path="/report/staff" 
-        element={<RequireAuth><StaffReportPage /></RequireAuth>} 
+        element={<RequireAuth roles={ADMIN_ROLES}><StaffReportPage /></RequireAuth>} 
       />
       
+      {/* Preserve old admin bookmarks */}
+      {['dashboard', 'sites', 'staff', 'tasks', 'assignments'].map(page => (
+        <Route key={page} path={'/' + page} element={<Navigate to={'/app/' + page} replace />} />
+      ))}
       {/* Fallback redirect */}
       <Route
         path="*"
